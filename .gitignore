@@ -1,0 +1,28 @@
+# Large zip files (too big for GitHub)
+*.zip
+
+# Extracted folders (redundant with app folders)
+saloon-customer-extracted/
+saloon-manager-extracted/
+
+# Node dependencies
+node_modules/
+**/node_modules/
+
+# Environment variables (contain secret keys)
+.env
+**/.env
+
+# Expo
+**/.expo/
+**/dist/
+**/web-build/
+
+# OS files
+.DS_Store
+Thumbs.db
+
+# Build artifacts
+**/.gradle/
+**/android/build/
+**/ios/build/

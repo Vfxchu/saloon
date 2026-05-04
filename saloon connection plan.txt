@@ -1,0 +1,236 @@
+#1 - Database Schema & Foundation
+What & Why
+The current app uses only local mock data on the device. Neither the customer app nor the manager app shares any live data. This phase creates the entire PostgreSQL database schema — every table needed for salons, owners, customers, bookings, services, reviews, and notifications — using Drizzle ORM on top of the existing lib/db setup. This is the foundation every other phase depends on.
+
+Done looks like
+All tables exist in the database with correct columns, types, and foreign keys
+Drizzle schema files are complete and exportable
+pnpm db:push applies the schema without errors
+Shared TypeScript types are inferred from the schema and available across the monorepo
+Out of scope
+Seeding with production data (that happens in Phase 3)
+API endpoints (Phase 3)
+Authentication tokens/sessions (Phase 2)
+Steps
+Owners table — id, email, password_hash, name, phone, created_at. This is the login identity for shop owners using the manager app.
+
+Customers table — id, email, password_hash (nullable for guest), name, phone, gender, city, profile_photo, created_at. This is the login identity for customers using the customer app.
+
+Salons table — id, owner_id (FK → owners), name, address, area, city, lat, lng, phone, rating, review_count, cover_image_url, gallery_urls (json array), is_active, created_at. Replaces the hardcoded SALONS array.
+
+Stylists table — id, salon_id (FK), name, role, rating, experience, photo_url. Each salon has multiple stylists.
+
+Services table — id, salon_id (FK), name, category, price, duration_minutes, description, is_active. Each salon has multiple bookable services.
+
+Home Service Providers table — id, owner_id (FK → owners, nullable for independent), name, category, base_price, rating, review_count, location, city, photo_url, bio, is_active, created_at. Replaces HOME_SERVICE_PROVIDERS mock data.
+
+Home Service Packages table — id, provider_id (FK), name, price, duration_minutes, description.
+
+Bookings table — id, customer_id (FK), salon_id (FK, nullable), provider_id (FK, nullable), stylist_id (FK, nullable), date, time_slot, status (pending/confirmed/completed/cancelled), total_price, notes, created_at. Covers both salon and home service bookings.
+
+Booking Services table — id, booking_id (FK), service_id (FK), service_name, price. Junction table for which services are in a booking.
+
+Reviews table — id, customer_id (FK), salon_id (FK, nullable), provider_id (FK, nullable), rating, text, created_at.
+
+Notifications table — id, recipient_id, recipient_type (customer/owner), type (booking_confirmed/booking_cancelled/new_booking), title, body, data (json), is_read, created_at. Powers real-time alerts in both apps.
+
+Favorites table — id, customer_id (FK), salon_id (FK, nullable), provider_id (FK, nullable), created_at.
+
+Export all schemas from lib/db so the API server and any future services can import types directly.
+
+Relevant files
+lib/db/src/schema/index.ts
+lib/db/src/index.ts
+lib/db/drizzle.config.ts
+artifacts/saloon/data/salons.ts
+artifacts/saloon/data/homeServices.ts
+artifacts/saloon/context/AppContext.tsx
+
+
+#2 - Authentication & Role-Based Access
+What & Why
+Both the customer app and the manager app need secure login. This phase adds a JWT-based authentication system to the API server with two roles: customer and owner. Owners (shop managers) get access to manage their salon, while customers can book and review. All subsequent API routes are protected by this middleware.
+
+Done looks like
+POST /api/auth/register works for both customers and owners (role passed in body)
+POST /api/auth/login returns a signed JWT token
+GET /api/auth/me returns the authenticated user's profile
+A reusable authenticate middleware validates the JWT and attaches the user to the request
+A requireRole('owner') guard exists for owner-only routes
+Passwords are hashed with bcrypt, never stored in plain text
+Out of scope
+OAuth / social login (Google, Apple — future phase)
+Password reset / forgot password
+2FA
+Steps
+Install dependencies — Add jsonwebtoken, bcryptjs, and their TypeScript types to the API server package.
+
+Auth routes — Create POST /api/auth/register, POST /api/auth/login, and GET /api/auth/me route handlers. Register accepts role field to create either a customer or owner account.
+
+JWT helpers — Create a utility module that signs and verifies JWTs using a JWT_SECRET environment variable. Access tokens expire in 7 days.
+
+Auth middleware — Create an authenticate Express middleware that reads the Authorization: Bearer <token> header, verifies the JWT, fetches the user from the DB, and attaches them to req.user. Returns 401 if missing or invalid.
+
+Role guard — Create a requireRole('owner' | 'customer') middleware factory. Returns 403 if the authenticated user's role doesn't match. Mount on all owner-only routes.
+
+Wire into app — Register all auth routes under /api/auth in the main router. Add the JWT_SECRET secret to the environment configuration.
+
+Relevant files
+artifacts/api-server/src/app.ts
+artifacts/api-server/src/routes/index.ts
+artifacts/api-server/src/middlewares/.gitkeep
+lib/db/src/schema/index.ts
+lib/db/src/index.ts
+Dependencies
+Phase 1 — Database Schema & Foundation
+
+
+#3 - Core Business API Routes
+What & Why
+This phase builds all the REST endpoints that power both apps: browsing salons and home service providers, managing bookings, and submitting reviews. It also seeds the database with the existing mock data from the customer app so there is real content from day one. This is the largest phase and the main deliverable that makes the two apps share live data.
+
+Done looks like
+Salons, providers, services, and bookings are all in the database (seeded from current mock data)
+Customers can browse salons and providers via API
+Customers can create, view, and cancel bookings via API
+Owners can view and confirm/cancel bookings for their own salon via API
+Reviews can be submitted and fetched
+Notifications are created automatically when a booking status changes
+A Postman-friendly list of all routes is documented in the README
+Out of scope
+Real-time WebSocket push (notifications are poll-based for now)
+Image upload endpoints (images stay as URLs for now)
+Payment processing
+Steps
+Seed script — Write a one-time seed script that reads the existing SALONS and HOME_SERVICE_PROVIDERS mock arrays and inserts them into the database as real rows. Creates a default owner account for each salon. Run with pnpm db:seed.
+
+Salons routes (public) — GET /api/salons (list, with optional ?category=&city=&search= filters), GET /api/salons/:id (detail with stylists and services). No auth required — public browse.
+
+Home Service Provider routes (public) — GET /api/providers (list with filters), GET /api/providers/:id (detail with packages). Public.
+
+Owner dashboard routes — GET /api/owner/salon (the owner's own salon), PUT /api/owner/salon (update details, hours, services). Requires owner role.
+
+Booking routes — customer — POST /api/bookings (create booking for salon or provider), GET /api/bookings (customer's own bookings), DELETE /api/bookings/:id (cancel a booking). Requires customer role.
+
+Booking routes — owner — GET /api/owner/bookings (all bookings for the owner's salon), PATCH /api/owner/bookings/:id/status (confirm or cancel). Requires owner role.
+
+Reviews routes — POST /api/reviews (submit for a salon or provider), GET /api/salons/:id/reviews, GET /api/providers/:id/reviews. Public read, customer auth for write.
+
+Favorites routes — POST /api/favorites (add), DELETE /api/favorites/:id (remove), GET /api/favorites (list). Requires customer role.
+
+Notifications routes — GET /api/notifications (unread list for the authenticated user), PATCH /api/notifications/:id/read. Works for both customer and owner roles. Auto-create a notification row when a booking is created, confirmed, or cancelled.
+
+OpenAPI spec update — Add all new routes to lib/api-spec/openapi.yaml so types can be code-generated for both client apps.
+
+Relevant files
+artifacts/api-server/src/routes/index.ts
+artifacts/api-server/src/app.ts
+lib/db/src/schema/index.ts
+lib/db/src/index.ts
+artifacts/saloon/data/salons.ts
+artifacts/saloon/data/homeServices.ts
+lib/api-spec/openapi.yaml
+Dependencies
+Phase 2 — Authentication & Role-Based Access
+
+
+
+#4 - Customer App — Live API Integration
+What & Why
+The customer app currently works entirely offline using hardcoded mock data and AsyncStorage. This phase replaces that with real API calls to the shared backend, adds login/signup screens, and makes all data — salons, bookings, reviews, favorites — live and persisted on the server. After this phase, two devices will see the same data.
+
+Done looks like
+A login and register screen exists in the customer app
+JWT token is stored securely after login and sent on every request
+Home screen, Explore, and Services screens load salons and providers from the API
+Creating a booking hits the API and appears in the owner's manager app instantly
+Cancelling a booking updates on the server
+Favorites sync to the server, not just AsyncStorage
+Reviews are submitted to the API
+Profile screen shows and updates the live server-side profile
+If the API is unreachable, the app shows a clear error message (no silent failures)
+Out of scope
+Push notifications via FCM/APNs (notifications tab is poll-based for now)
+Offline caching / optimistic UI
+In-app payments
+Steps
+API client module — Create a shared lib/api-client that wraps fetch, reads the base URL from an env var (EXPO_PUBLIC_API_URL), attaches the stored JWT as a Bearer token, and throws typed errors on non-2xx responses.
+
+Auth screens — Add app/auth/login.tsx and app/auth/register.tsx screens. On successful login/register, store the JWT in SecureStore and navigate to the main tabs. Add a logout action to the profile screen.
+
+Auth context update — Replace the local-only user state in AppContext with the API-backed user. On app start, if a stored token exists, call GET /api/auth/me to restore the session.
+
+Salon data via API — Replace the SALONS import with useQuery calls to GET /api/salons and GET /api/salons/:id on the Home, Explore, and Salon Detail screens. Use react-query (already a dependency) for caching and loading states.
+
+Home Service Providers via API — Same pattern as step 4 but for GET /api/providers.
+
+Bookings via API — POST /api/bookings on booking confirmation, GET /api/bookings on the Bookings tab, DELETE /api/bookings/:id on cancel. Remove AsyncStorage booking state from context.
+
+Favorites via API — Wire the heart icon to POST /api/favorites and DELETE /api/favorites/:id. Fetch the list from GET /api/favorites on the Favorites tab.
+
+Reviews via API — Submit star rating and text to POST /api/reviews instead of storing locally. Fetch reviews under a salon from GET /api/salons/:id/reviews.
+
+Notifications tab — Poll GET /api/notifications every 30 seconds when the app is in the foreground. Display unread count badge and a list of notification cards.
+
+Error states — Every screen that fetches from the API must render a friendly error card (not a blank screen) when the request fails, with a retry button.
+
+Relevant files
+artifacts/saloon/context/AppContext.tsx
+artifacts/saloon/app/_layout.tsx
+artifacts/saloon/app/(tabs)/index.tsx
+artifacts/saloon/app/(tabs)/explore.tsx
+artifacts/saloon/app/(tabs)/bookings.tsx
+artifacts/saloon/app/(tabs)/favorites.tsx
+artifacts/saloon/app/(tabs)/profile.tsx
+artifacts/saloon/app/salon/[id].tsx
+artifacts/saloon/app/booking/[salonId].tsx
+artifacts/saloon/app/booking/confirmation.tsx
+artifacts/saloon/app/home-services/index.tsx
+artifacts/saloon/app/home-services/[id].tsx
+artifacts/saloon/app/home-services/booking.tsx
+artifacts/saloon/data/salons.ts
+artifacts/saloon/data/homeServices.ts
+Dependencies
+Phase 3 — Core Business API Routes
+
+
+#5 - Manager App — API Connection
+What & Why
+The shop owner's manager app (Saloon Manager) currently has its own isolated data or no backend at all. This phase connects it to the same shared API server so bookings made in the customer app appear instantly for the owner, and any changes the owner makes (confirming, cancelling, updating services) are reflected back in the customer app in real time.
+
+Done looks like
+Manager app has a login screen that authenticates with POST /api/auth/login using an owner account
+Dashboard shows incoming bookings from GET /api/owner/bookings
+Owner can tap a booking to confirm or cancel it — status updates in the customer app instantly
+Salon profile can be edited (name, services, pricing, hours) via PUT /api/owner/salon
+New bookings trigger a notification row the owner can see in the manager app
+The manager app reads EXPO_PUBLIC_API_URL to point at the shared API server
+Out of scope
+Push notifications to the device via FCM (poll-based for now, same as customer app)
+Staff/stylist management UI
+Analytics and revenue dashboard (future phase)
+Multi-salon support per owner account
+Steps
+Extract the manager app — Unzip and inspect Saloon-Manager to understand its current structure, navigation, screens, and any existing API calls or mock data. Document what exists vs what needs to be built.
+
+Add to monorepo — Place the manager app in artifacts/saloon-manager, register it in pnpm-workspace.yaml, and add a workflow. Set the EXPO_PUBLIC_API_URL environment variable to point to the shared API server.
+
+API client (shared) — If lib/api-client was created in Phase 4, reuse it. Otherwise create it here. The same module works for both apps since it reads from env.
+
+Owner auth flow — Add or replace the login screen in the manager app to call POST /api/auth/login with role: owner. Store JWT in SecureStore. Protect all screens behind this auth gate.
+
+Dashboard — booking list — Wire the main dashboard to GET /api/owner/bookings?status=pending so new customer bookings appear automatically (refresh every 30 seconds or on-focus). Show date, time, customer name, and services booked.
+
+Booking detail & actions — On the booking detail screen, add Confirm and Cancel buttons that call PATCH /api/owner/bookings/:id/status. Update the list in real time after action.
+
+Salon profile editor — Wire the profile/settings screen in the manager app to GET /api/owner/salon for the current values and PUT /api/owner/salon to save changes (name, address, phone, services and their prices).
+
+Notifications list — Poll GET /api/notifications every 30 seconds. Display unread booking alerts with count badge on the tab bar.
+
+Error states — Same as Phase 4 — every screen that calls the API must show a retry card on failure, never a blank screen.
+
+Relevant files
+artifacts/api-server/src/routes/index.ts
+lib/api-spec/openapi.yaml
+Dependencies
+Phase 3 — Core Business API Routes

@@ -1,0 +1,9 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(git checkout *)",
+      "Bash(rsync -a --exclude=.expo/web/cache --exclude=node_modules --exclude=.git /c/Users/vishnu/Documents/salon/saloon-customer-extracted/Salon/artifacts/saloon/ /c/Users/vishnu/Documents/salon/saloon-customer-app/)",
+      "Bash(rsync -a --exclude=node_modules --exclude=.git /c/Users/vishnu/Documents/salon/saloon-manager-extracted/Saloon-Manager/artifacts/saloon-business/ /c/Users/vishnu/Documents/salon/saloon-manager-app/)"
+    ]
+  }
+}
